@@ -159,6 +159,7 @@ window.addEventListener("resize", redimensionar);
 redimensionar();
 
 const DURACAO_ENTRADA = 6000; // ms para desenhar todos os pontos (como o tracer do turtle)
+const VELOCIDADE_ROTACAO = 0.008; // rad/s — giro bem lento do disco e do halo
 let inicio = null;
 
 function desenhar(agora) {
@@ -172,23 +173,28 @@ function desenhar(agora) {
   ctx.fillStyle = "#020208";
   ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
 
+  const rotacao = (decorrido / 1000) * VELOCIDADE_ROTACAO;
+  const cosR = Math.cos(rotacao), sinR = Math.sin(rotacao);
   for (let i = 0; i < visiveis; i++) {
     const p = pontos[i];
+    let x = p.x, y = p.y;
+    // Gira o halo e o disco de acreção; estrelas de fundo (180) e o centro ficam parados
+    if (i >= 180 && i < pontos.length - 2) {
+      const xr = x * cosR - y * sinR;
+      const yr = x * sinR + y * cosR;
+      x = xr; y = yr;
+    }
     ctx.fillStyle = p.cor;
     ctx.beginPath();
     // Y invertido: no turtle Y cresce para cima; no Canvas, para baixo.
-    ctx.arc(centroX + p.x * escala, centroY - p.y * escala,
+    ctx.arc(centroX + x * escala, centroY - y * escala,
             Math.max(0.6, (p.tamanho / 2) * escala), 0, 2 * Math.PI);
     ctx.fill();
   }
-  if (visiveis < pontos.length) requestAnimationFrame(desenhar);
+  requestAnimationFrame(desenhar); // animação contínua, não só a entrada
 }
 requestAnimationFrame(desenhar);
-window.addEventListener("resize", function () {
-  // Redesenha a cena completa após girar/redimensionar a tela
-  inicio = performance.now() - DURACAO_ENTRADA;
-  requestAnimationFrame(desenhar);
-});
+// No resize, o loop contínuo já redesenha com o novo tamanho.
 </script>
 </body>
 </html>
