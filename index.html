@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Buraco Negro</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #020208; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 {
+    color: #ffe9c4; font-size: clamp(1.1rem, 4vw, 1.6rem); font-weight: 600;
+    letter-spacing: 0.04em; padding: 0.75rem 1rem 0.25rem; text-align: center;
+    text-shadow: 0 0 18px rgba(255, 150, 40, 0.55);
+  }
+  p { color: #9a8f7a; font-size: 0.85rem; padding: 0 1rem 0.5rem; text-align: center; }
+  canvas { display: block; width: 100vw; flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<h1>Buraco Negro</h1>
+<p>Recriação em Canvas do blackhole.py — lente gravitacional, disco de acreção e horizonte de eventos</p>
+<canvas id="tela"></canvas>
+<script>
+"use strict";
+// Recriação fiel de blackhole.py (turtle) em HTML5 Canvas + JS puro.
+// Mesmas camadas, quantidades, cores e geometria; seed fixa equivalente
+// (mulberry32 com seed 42) para o desenho sair sempre igual.
+
+const TILT = -0.22;              // inclinação do disco (radianos), igual ao original
+const LARGURA_REF = 800;         // janela original: 800 x 500
+const ALTURA_REF = 500;
+
+// --- Gerador pseudoaleatório com seed fixa (equivalente ao random.seed(42)) ---
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(42);
+const uniforme = (min, max) => min + rand() * (max - min);
+const inteiro = (min, max) => Math.floor(uniforme(min, max + 1));
+// Gaussiana (Box-Muller), equivalente ao random.gauss(mu, sigma)
+function gauss(mu, sigma) {
+  let u = 0, v = 0;
+  while (u === 0) u = rand();
+  while (v === 0) v = rand();
+  return mu + sigma * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+// --- Conversão HSV -> CSS (equivalente ao colorsys.hsv_to_rgb) ---
+function hsvParaCss(h, s, v) {
+  h = ((h % 1) + 1) % 1;
+  const i = Math.floor(h * 6), f = h * 6 - i;
+  const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  let r, g, b;
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default: r = v; g = p; b = q; break;
+  }
+  return "rgb(" + Math.round(r * 255) + "," + Math.round(g * 255) + "," + Math.round(b * 255) + ")";
+}
+
+// Cor do gás quente conforme o calor (heat 0..1) — mesmo plasma_color() do original
+function plasmaColor(heat, v) {
+  if (v === undefined) v = 1.0;
+  const hue = 0.02 + heat * 0.11;          // vermelho -> amarelo
+  const sat = 1.0 - Math.pow(heat, 2) * 0.7; // centro mais branco/brilhante
+  return hsvParaCss(hue, sat, v);
+}
+
+// place_tilted(): achata Y por 0.32 e rotaciona por TILT
+function placeTilted(x, y) {
+  y *= 0.32;
+  const c = Math.cos(TILT), s = Math.sin(TILT);
+  return [x * c - y * s, x * s + y * c];
+}
+
+// --- Geração dos pontos na ordem exata das camadas do original ---
+// Coordenadas do "mundo" 800x500, origem no centro, Y para cima (como no turtle).
+const pontos = []; // {x, y, tamanho, cor}
+function dot(x, y, tamanho, cor) {
+  pontos.push({ x: x, y: y, tamanho: tamanho, cor: cor });
+}
+
+// 1º: 180 estrelas de fundo
+for (let i = 0; i < 180; i++) {
+  dot(inteiro(-395, 395), inteiro(-245, 245), inteiro(1, 3), "white");
+}
+
+// 2º: lente gravitacional — halo de luz acima e abaixo (1400 pontos)
+for (let i = 0; i < 1400; i++) {
+  const isTop = rand() < 0.5;
+  const angle = isTop
+    ? uniforme(0.15, Math.PI - 0.15)
+    : uniforme(Math.PI + 0.15, 2 * Math.PI - 0.15);
+  const r = 74 + Math.abs(gauss(0, 1)) * 16;
+  const heat = Math.max(0, Math.min(1, 1 - (r - 74) / 34));
+  const x = r * Math.cos(angle);
+  const y = r * Math.sin(angle) * 0.92;
+  const c = Math.cos(TILT), s = Math.sin(TILT);
+  dot(x * c - y * s, x * s + y * c,
+      inteiro(2, 4), plasmaColor(heat, uniforme(0.5, 0.95)));
+}
+
+// Disco de acreção: metade de trás (frontHalf=false) ou da frente (true)
+function discoDeAcrecao(count, frontHalf) {
+  for (let i = 0; i < count; i++) {
+    const angle = frontHalf
+      ? uniforme(Math.PI, 2 * Math.PI)
+      : uniforme(0, Math.PI);
+    const progress = Math.pow(rand(), 1.4);       // concentra perto do centro
+    const r = 78 + progress * 212;                // raio de 78 até 290
+    const turbulence = Math.sin(r * 0.18 + angle * 3) * 0.15;
+    const heat = Math.max(0, Math.min(1, (1 - progress) + turbulence));
+    const x = r * Math.cos(angle);
+    const y = r * Math.sin(angle) + gauss(0, 3);
+    const pos = placeTilted(x, y);
+    const size = progress < 0.6 ? inteiro(2, 4) : inteiro(1, 3);
+    const brightness = uniforme(0.6, 1.0) * (1 - progress * 0.45);
+    dot(pos[0], pos[1], size, plasmaColor(heat, brightness));
+  }
+}
+
+// 3º: metade de trás do disco (2200 pontos)
+discoDeAcrecao(2200, false);
+
+// 4º: horizonte de eventos — borda de luz #ffeaad (146) e sombra preta (140)
+dot(0, 0, 146, "#ffeaad");
+dot(0, 0, 140, "#000000");
+
+// 5º: metade da frente do disco, por cima da sombra (2200 pontos)
+discoDeAcrecao(2200, true);
+
+// --- Desenho responsivo com animação suave de entrada ---
+const canvas = document.getElementById("tela");
+const ctx = canvas.getContext("2d");
+let escala = 1, centroX = 0, centroY = 0;
+
+function redimensionar() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  escala = Math.min(w / LARGURA_REF, h / ALTURA_REF);
+  centroX = w / 2;
+  centroY = h / 2;
+}
+window.addEventListener("resize", redimensionar);
+redimensionar();
+
+const DURACAO_ENTRADA = 2600; // ms para desenhar todos os pontos (como o tracer do turtle)
+let inicio = null;
+
+function desenhar(agora) {
+  if (inicio === null) inicio = agora;
+  const decorrido = agora - inicio;
+  const visiveis = Math.min(
+    pontos.length,
+    Math.floor(pontos.length * (decorrido / DURACAO_ENTRADA))
+  );
+
+  ctx.fillStyle = "#020208";
+  ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+
+  for (let i = 0; i < visiveis; i++) {
+    const p = pontos[i];
+    ctx.fillStyle = p.cor;
+    ctx.beginPath();
+    // Y invertido: no turtle Y cresce para cima; no Canvas, para baixo.
+    ctx.arc(centroX + p.x * escala, centroY - p.y * escala,
+            Math.max(0.6, (p.tamanho / 2) * escala), 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  if (visiveis < pontos.length) requestAnimationFrame(desenhar);
+}
+requestAnimationFrame(desenhar);
+window.addEventListener("resize", function () {
+  // Redesenha a cena completa após girar/redimensionar a tela
+  inicio = performance.now() - DURACAO_ENTRADA;
+  requestAnimationFrame(desenhar);
+});
+</script>
+</body>
+</html>
